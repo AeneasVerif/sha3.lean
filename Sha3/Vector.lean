@@ -44,7 +44,7 @@ def decodeIndex: Fin 5 × Fin 5 × Fin (w l) :=
 def encodeIndex: Fin (b l) where
   val := w l * (5 * y + x) + z
   isLt := by
-    have := y.isLt 
+    have := y.isLt
       |> Nat.lt_packing_right x.isLt
       |> Nat.lt_packing_right z.isLt
     simpa [Spec.b, Nat.mul_comm]
@@ -71,10 +71,10 @@ section «Step Mappings»/- {{{ -/
 
 def θ.C (A: StateArray l) x z := A.get x 0 z ^^ A.get x 1 z ^^ A.get x 2 z ^^ A.get x 3 z ^^ A.get x 4 z
 def θ.D (A: StateArray l) x z := C A (x-1) z ^^ C A (x+1) (z-1)
-def θ(A: StateArray l): StateArray l := StateArray.ofFn fun 
+def θ(A: StateArray l): StateArray l := StateArray.ofFn fun
   | (x,y,z) => (A.get x y z) ^^ θ.D A x z
 
-def ρ.offset(t: Nat) := Fin.ofNat' (w l) $ (t + 1) * (t + 2) / 2
+def ρ.offset(t: Nat) := Fin.ofNat (w l) $ (t + 1) * (t + 2) / 2
 def ρ(A: StateArray l): StateArray l :=
   Id.run do
   let mut (x, y): Fin 5 × Fin 5 := (1,0)
@@ -92,7 +92,7 @@ def χ(A: StateArray l): StateArray l := StateArray.ofFn fun
   | (x,y,z) => A.get x y z ^^ ((A.get (x+1) y z ^^ true) && A.get (x+2) y z)
 
 def ι.rc (t: Nat) := Id.run do
-  let t := Fin.ofNat' 255 t
+  let t := Fin.ofNat 255 t
   if t = 0 then return true
   let mut R: Bitstring 8 := #v[true, false, false, false, false, false, false, false]
   for i in [1:t+1] do -- inclusive range!
@@ -203,13 +203,57 @@ def sponge{l: Fin 7}
   let hash := sponge.squeeze f r Z S
   hash
 
+
+/-
+Incremental sponge functions that can be used to initialize a state, absorb the input data
+and then incrementally squeeze the required output data.-/
+
+def sponge.init : Bitstring (b l) := .replicate (b l) false
+
+def sponge.absorb_inc
+  {l: Fin 7}
+  (f: Bitstring (b l) → Bitstring (b l))
+  (pad: Nat → Nat → Array Bit)
+  (r: Nat )
+  (N: Array Bit)
+  (S_in: Bitstring (b l))
+  (r_bnd: 0 < r ∧ r < b l := by omega)
+: Bitstring (b l) :=
+  let P := N ++ pad r N.size
+  /- assert! P.size % r == 0 -/
+  let n := P.size / r
+  let c := (b l) - r
+  let Ps := P.chunks_exact r
+  /- assert! Ps.size = n -/
+  Id.run do
+  let mut S := S_in
+  for Pᵢ in Ps do
+    S := f (S ^^^ (Pᵢ.setWidth (b l)))
+    assert! (Pᵢ.setWidth (b l)) ==
+            (Pᵢ ++ Vector.replicate c false).cast (by omega)
+  return S
+
+def sponge.squeeze_inc
+    (f: Bitstring (b l) → Bitstring (b l))
+    (r: Nat)
+    (Z: Bitstring m)
+    (S: Bitstring (b l))
+    (r_bnd: 0 < r ∧ r < b l := by omega)
+: Bitstring (b l) × Bitstring d
+:=
+  if d <= m then
+    (S, Z.setWidth d)
+  else
+    sponge.squeeze_inc f r (Z ++ S.setWidth r) (f S)
+termination_by d - m
+
 end Sponge/- }}} -/
 
 /-- The Keccak[c] family of sponge functions, restricted to b = 1600 (or l = 6) -/
 def Keccak(c: Nat) (N: Array Bit) (d: Nat)
-  (c_bnd: 0 < c ∧ c < b 6 := by (first | decide | omega)):= 
-  sponge (f   := Keccak.P 6 (nᵣ := 24)) 
-         (pad := «pad10*1») 
+  (c_bnd: 0 < c ∧ c < b 6 := by (first | decide | omega)):=
+  sponge (f   := Keccak.P 6 (nᵣ := 24))
+         (pad := «pad10*1»)
          (r   := (b 6) - c)
          N d
 
@@ -222,13 +266,28 @@ def SHA3_224   (M : Array Bit)         := Keccak (c :=  448) (N := M ++ SHA3_suf
 def SHA3_256   (M : Array Bit)         := Keccak (c :=  512) (N := M ++ SHA3_suffix    ) (d := 256)
 def SHA3_384   (M : Array Bit)         := Keccak (c :=  768) (N := M ++ SHA3_suffix    ) (d := 384)
 def SHA3_512   (M : Array Bit)         := Keccak (c := 1024) (N := M ++ SHA3_suffix    ) (d := 512)
-                                                              
--- XOF functions                                              
+
+-- XOF functions
 def SHAKE128   (M : Array Bit)(d: Nat) := Keccak (c :=  256) (N := M ++ SHAKE_suffix   )   (d := d)
 def SHAKE256   (M : Array Bit)(d: Nat) := Keccak (c :=  512) (N := M ++ SHAKE_suffix   )   (d := d)
-                                                             
+
 def RawSHAKE128(M : Array Bit)(d: Nat) := Keccak (c :=  256) (N := M ++ RawSHAKE_suffix)   (d := d)
 def RawSHAKE256(M : Array Bit)(d: Nat) := Keccak (c :=  512) (N := M ++ RawSHAKE_suffix)   (d := d)
+--
+
+-- Incremental API for SHAKE128
+def SHAKE128Init : Bitstring (b 6) := sponge.init
+def SHAKE128Absorb (ctx : Bitstring (b 6)) (M : Array Bit) : Bitstring (b 6) :=
+  sponge.absorb_inc (f := Keccak.P 6 (nᵣ := 24))
+                    (pad := «pad10*1»)
+                    (r := (b 6) - 256)
+                    (N := M ++ SHAKE_suffix)
+                    ctx (by decide)
+def SHAKE128Squeeze (ctx : Bitstring (b 6)) (z : ℕ) : Bitstring (b 6) × Bitstring (8*z) :=
+  sponge.squeeze_inc (f := Keccak.P 6 (nᵣ := 24))
+                 (r := (b 6) - 256)
+                 #v[]
+                 ctx (by decide)
 -- ≤
 
 end Spec/- }}} -/

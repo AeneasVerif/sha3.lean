@@ -1,7 +1,7 @@
 import Sha3.Spec
 import Sha3.Utils
 import Sha3.Test.TestVectors
-/- import Test.IntermediateValues -/
+--import Test.IntermediateValues
 open Spec (Bit)
 
 
@@ -12,6 +12,7 @@ inductive Sha3FuncType where
 | SHA3_512
 | SHAKE128 (d: Nat)
 | SHAKE256 (d: Nat)
+| SHAKE128Inc (d: Nat)
 
 instance: ToString Sha3FuncType where
   toString
@@ -21,14 +22,16 @@ instance: ToString Sha3FuncType where
   | .SHA3_512 => "SHA3_512"
   | .SHAKE128 _ => "SHAKE128"
   | .SHAKE256 _ => "SHAKE256"
+  | .SHAKE128Inc _ => "SHAKE128Inc"
 
 def extraArgs: Sha3FuncType → Array String
-  | .SHA3_224   
-  | .SHA3_256   
-  | .SHA3_384   
+  | .SHA3_224
+  | .SHA3_256
+  | .SHA3_384
   | .SHA3_512 => #[]
-  | .SHAKE128 d 
-  | .SHAKE256 d => #[toString (d/8)]
+  | .SHAKE128 d
+  | .SHAKE256 d
+  | .SHAKE128Inc d => #[toString (d/8)]
 
 def Sha3FuncType.toFunc: Sha3FuncType → Array Bit → String
 | .SHA3_224 => toString ∘ Utils.dump ∘ Spec.SHA3_224
@@ -37,6 +40,7 @@ def Sha3FuncType.toFunc: Sha3FuncType → Array Bit → String
 | .SHA3_512 => toString ∘ Utils.dump ∘ Spec.SHA3_512
 | .SHAKE128 d => toString ∘ Utils.dump ∘ Spec.SHAKE128 (d := d)
 | .SHAKE256 d => toString ∘ Utils.dump ∘ Spec.SHAKE256 (d := d)
+| .SHAKE128Inc d => toString ∘ Utils.dump ∘ Spec.SHAKE128Inc (d := d)
 
 def runPython(ty: Sha3FuncType)(S: String): IO String := do
   let args := #[
@@ -70,17 +74,17 @@ def randomChar: IO Char := do
   let lo2 := 0x110000
   let hi2 := 0xdfff
   let val ← IO.rand 0 ↑(hi1-1 + (hi2-lo2-1))
-  let val := UInt32.mk <| BitVec.ofFin <| Fin.ofNat' _ val
+  let val := UInt32.ofBitVec <| BitVec.ofFin <| Fin.ofNat _ val
   if h: val < 0xd800 then
-    have valid := by 
+    have valid := by
       obtain ⟨⟨⟨val, val_lt⟩⟩⟩ := val
-      simp [UInt32.lt_def, BitVec.lt_def, Fin.lt_def] at h
+      simp [UInt32.lt_iff_toBitVec_lt, BitVec.lt_def, Fin.lt_def] at h
       simp only [UInt32.isValidChar, UInt32.toNat, UInt32.toBitVec, BitVec.toNat, Nat.isValidChar]
       omega
     return {val, valid}
   else
     throw <| IO.userError "Random number generated doesn't work as expected"
-    
+
 def randomString(len?: Option Nat := none): IO String := do
   let len ← len?.getDM (IO.rand 0 100)
   let res ← List.range len
@@ -109,7 +113,7 @@ def testBasic: IO (Array String) := do
   return errors
 
 def testRandom: IO (Array String) := do
-  let msgs ← List.range 10 
+  let msgs ← List.range 10
     |>.mapM (fun _ => randomString)
 
   let mut errors := #[]
@@ -121,7 +125,7 @@ def testRandom: IO (Array String) := do
         errors := errors.push <| e
 
     let d := (←IO.rand 10 100) * 8
-    let types: List Sha3FuncType := [.SHAKE128 d, .SHAKE256 d]
+    let types: List Sha3FuncType := [.SHAKE128 d, .SHAKE256 d, .SHAKE128Inc d]
     for ty in types do
       if let .error e ← testOn msg ty (runPython ty msg) then
         errors := errors.push <| e ++ s!"(d={d})"

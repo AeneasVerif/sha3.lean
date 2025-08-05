@@ -26,6 +26,10 @@ def main(args: list[str]) -> int:
             bs = args[0].encode()
             d = int(args[1])
             res = shake_256(bs).hexdigest(d)
+        case "SHAKE128Inc":
+            bs = args[0].encode()
+            d = int(args[1])
+            res = shake_128(bs).hexdigest(d)
         case _:
             res = None
     assert res is not None, f"Unrecognized operation {op}"

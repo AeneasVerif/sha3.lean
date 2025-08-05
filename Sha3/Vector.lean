@@ -203,50 +203,6 @@ def sponge{l: Fin 7}
   let hash := sponge.squeeze f r Z S
   hash
 
-
-/-
-Incremental sponge functions that can be used to initialize a state, absorb the input data
-and then incrementally squeeze the required output data.-/
-
-def sponge.init : Bitstring (b l) := .replicate (b l) false
-
-def sponge.absorb_inc
-  {l: Fin 7}
-  (f: Bitstring (b l) → Bitstring (b l))
-  (pad: Nat → Nat → Array Bit)
-  (r: Nat )
-  (N: Array Bit)
-  (S_in: Bitstring (b l))
-  (r_bnd: 0 < r ∧ r < b l := by omega)
-: Bitstring (b l) :=
-  let P := N ++ pad r N.size
-  /- assert! P.size % r == 0 -/
-  let n := P.size / r
-  let c := (b l) - r
-  let Ps := P.chunks_exact r
-  /- assert! Ps.size = n -/
-  Id.run do
-  let mut S := S_in
-  for Pᵢ in Ps do
-    S := f (S ^^^ (Pᵢ.setWidth (b l)))
-    assert! (Pᵢ.setWidth (b l)) ==
-            (Pᵢ ++ Vector.replicate c false).cast (by omega)
-  return S
-
-def sponge.squeeze_inc
-    (f: Bitstring (b l) → Bitstring (b l))
-    (r: Nat)
-    (Z: Bitstring m)
-    (S: Bitstring (b l))
-    (r_bnd: 0 < r ∧ r < b l := by omega)
-: Bitstring (b l) × Bitstring d
-:=
-  if d <= m then
-    (S, Z.setWidth d)
-  else
-    sponge.squeeze_inc f r (Z ++ S.setWidth r) (f S)
-termination_by d - m
-
 end Sponge/- }}} -/
 
 /-- The Keccak[c] family of sponge functions, restricted to b = 1600 (or l = 6) -/
@@ -259,7 +215,7 @@ def Keccak(c: Nat) (N: Array Bit) (d: Nat)
 
 private abbrev     SHA3_suffix: Array Bit := #[false, true]
 private abbrev RawSHAKE_suffix: Array Bit := #[true,  true]
-private abbrev    SHAKE_suffix: Array Bit := RawSHAKE_suffix ++ #[true,  true]
+abbrev    SHAKE_suffix: Array Bit := RawSHAKE_suffix ++ #[true,  true]
 
 -- Hash functions
 def SHA3_224   (M : Array Bit)         := Keccak (c :=  448) (N := M ++ SHA3_suffix    ) (d := 224)
@@ -274,20 +230,6 @@ def SHAKE256   (M : Array Bit)(d: Nat) := Keccak (c :=  512) (N := M ++ SHAKE_su
 def RawSHAKE128(M : Array Bit)(d: Nat) := Keccak (c :=  256) (N := M ++ RawSHAKE_suffix)   (d := d)
 def RawSHAKE256(M : Array Bit)(d: Nat) := Keccak (c :=  512) (N := M ++ RawSHAKE_suffix)   (d := d)
 --
-
--- Incremental API for SHAKE128
-def SHAKE128Init : Bitstring (b 6) := sponge.init
-def SHAKE128Absorb (ctx : Bitstring (b 6)) (M : Array Bit) : Bitstring (b 6) :=
-  sponge.absorb_inc (f := Keccak.P 6 (nᵣ := 24))
-                    (pad := «pad10*1»)
-                    (r := (b 6) - 256)
-                    (N := M ++ SHAKE_suffix)
-                    ctx (by decide)
-def SHAKE128Squeeze (ctx : Bitstring (b 6)) (z : ℕ) : Bitstring (b 6) × Bitstring (8*z) :=
-  sponge.squeeze_inc (f := Keccak.P 6 (nᵣ := 24))
-                 (r := (b 6) - 256)
-                 #v[]
-                 ctx (by decide)
 -- ≤
 
 end Spec/- }}} -/
